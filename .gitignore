@@ -16,3 +16,5 @@ parser-tmp/
 *.pdf
 *.xls
 *.xlsx
+
+frontend-src-before-undo-*/
