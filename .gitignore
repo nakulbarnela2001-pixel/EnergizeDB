@@ -20,3 +20,5 @@ parser-tmp/
 frontend-src-before-undo-*/
 
 frontend-src-before-undo-*/
+
+*backup*/
