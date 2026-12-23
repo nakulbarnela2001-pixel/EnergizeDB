@@ -7,6 +7,8 @@ const {
 } = require('./tabular-extraction');
 const { parseStatement } = require('./party-statement');
 const { parseItemwise } = require('./itemwise-statement');
+const { parsePartyItemSummary } = require('./party-item-summary');
+const { parseUniversal } = require('./universal-statement');
 
 const standardFontDataUrl = `${path.join(
   path.dirname(require.resolve('pdfjs-dist/legacy/build/pdf.mjs')),
@@ -725,6 +727,47 @@ function statementFromText(text) {
   return { ...extraction, stockistName, headquarters: headquarters || null };
 }
 
+function universalExtraction(parsed) {
+  const sheets = buildPartyWiseReportSheet(parsed.rows.map((r) => [
+    r.customer, r.product, null, r.date.split('-').reverse().join('-'), r.docNo,
+    r.docNo?.match(/^[A-Z]+/)?.[0] ?? null, null, r.batch, r.qty, r.freeQty, r.rate, r.value, null
+  ]), {
+    reportPeriodStart: parsed.periodFrom,
+    reportPeriodEnd: parsed.periodTo,
+    printedReportTotal: parsed.grandTotal
+  });
+  const extraction = extractTabularRows(sheets, buildMappingOptions(sheets), '');
+  extraction.rows.forEach((row, index) => Object.assign(row, {
+    mrp: parsed.rows[index].mrp,
+    discount: parsed.rows[index].discount,
+    discountType: 'amount',
+    rawSourceLine: parsed.rows[index].source.slice(0, 1000),
+    sourceRowNumber: parsed.rows[index].line
+  }));
+  extraction.statementNotes = ['New layout read by the general reader. Check party and product names in the preview before saving.'];
+  return { ...extraction, stockistName: parsed.stockist, headquarters: parsed.headquarters };
+}
+
+// The summary has no bill dates, so every row is dated the last day of the report period.
+function summaryExtraction(parsed) {
+  if (parsed.issues.length) throw new Error(parsed.issues.slice(0, 10).join('; '));
+  const date = parsed.periodTo.split('-').reverse().join('-');
+  const sheets = buildPartyWiseReportSheet(parsed.rows.map((r) => [
+    r.customer, r.product, r.pack, date, null, null, null, null, r.qty, r.freeQty, r.rate, r.value, null
+  ]), {
+    reportPeriodStart: parsed.periodFrom,
+    reportPeriodEnd: parsed.periodTo,
+    printedReportTotal: parsed.grandTotal
+  });
+  const extraction = extractTabularRows(sheets, buildMappingOptions(sheets), '');
+  extraction.rows.forEach((row, index) => Object.assign(row, {
+    rawSourceLine: parsed.rows[index].source,
+    sourceRowNumber: parsed.rows[index].line
+  }));
+  extraction.statementNotes = [`Monthly summary without bill dates: rows are dated ${date}.`];
+  return { ...extraction, stockistName: parsed.stockist, headquarters: parsed.headquarters };
+}
+
 async function extractPdf(buffer) {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const task = getDocument({
@@ -784,13 +827,21 @@ async function extractPdf(buffer) {
       }
     }
 
+    const pageText = positionedRows.map((row) => displayText(row.items)).join('\n');
+    const summary = parsePartyItemSummary(pageText);
+    if (summary) return summaryExtraction(summary);
+    const universal = parseUniversal(pageText);
     const reportExtraction = customerProductSalesStatement(positionedRows, buffer) ||
       partyWisePdfReport(positionedRows, buffer) ||
       productCustomerWisePdfReport(positionedRows, buffer) ||
-      customerProductPdfReport(positionedRows, buffer);
+      customerProductPdfReport(positionedRows, buffer) ||
+      (universal?.verified ? universalExtraction(universal) : null);
     if (reportExtraction) {
       return { ...reportExtraction, pageCount: document.numPages, fileSha256: crypto.createHash('sha256').update(buffer).digest('hex') };
     }
+
+    // Say exactly which lines failed instead of saving part of a statement.
+    if (!pages.length && universal) throw new Error(universal.issues.slice(0, 10).join('; ') || 'No rows were read.');
 
     const allTextJoined = allText.join('\n');
     const periodMatch = allTextJoined.match(/(\d{2}-\d{2}-\d{2,4})\s+to\s+(\d{2}-\d{2}-\d{2,4})/i);

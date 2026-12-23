@@ -161,7 +161,7 @@ function validate(out, products) {
   for (const r of all) { const k = [r.billNo, r.customer, r.product, r.batch, r.quantity, r.freeQuantity, r.amount].join(' '); (dup[k] ||= []).push(r.sourceLine); }
   for (const [k, v] of Object.entries(dup)) if (v.length > 1) out.warnings.push(`Repeated line (kept): ${k} at lines ${v.join(', ')}`);
   if (out.adjustments.length)
-    out.warnings.push(`Printed Grand Total ₹${out.grandTotal} = customer sales ₹${r2(out.rows.reduce((s, r) => s + r.amount, 0))} + ${out.adjustments.length} STOCK ADJUSTMENT line(s) ₹${r2(out.adjustments.reduce((s, r) => s + r.amount, 0))}. Adjustments are not saved as sales.`);
+    out.warnings.push(`Printed Grand Total ₹${out.grandTotal} = customer sales ₹${r2(out.rows.reduce((s, r) => s + r.amount, 0))} + ${out.adjustments.length} STOCK ADJUSTMENT line(s) ₹${r2(out.adjustments.reduce((s, r) => s + r.amount, 0))}. Adjustments are saved with voucher type STOCK-ADJ so you can filter them out.`);
   out.ok = out.errors.length === 0;
 }
 
@@ -174,9 +174,10 @@ function parseProductWise(text) {
     stockist: p.stockist ? `${p.stockist}, ${p.headquarters}` : null,
     periodFrom: p.period?.start ?? null, periodTo: p.period?.end ?? null,
   };
-  out.rows = p.rows.map((r) => ({
+  // Stock adjustments are part of the printed Grand Total, so they are saved too, marked STOCK-ADJ.
+  out.rows = [...p.rows, ...p.adjustments].sort((a, b) => a.sourceLine - b.sourceLine).map((r) => ({
     line: r.sourceLine, customerCode: r.customer, customerName: r.customer, area: null,
-    product: r.product, pack: r.pack, docType: r.billNo.split('-')[0], docNo: r.billNo, date: r.date,
+    product: r.product, pack: r.pack, docType: r.kind ? 'STOCK-ADJ' : r.billNo.split('-')[0], docNo: r.billNo, date: r.date,
     batch: r.batch, mrp: null,
     // The statement prints no rate: rate = value / quantity (empty when only free goods were issued).
     qty: r.quantity, freeQty: r.freeQuantity, rate: r.quantity > 0 ? Number((r.amount / r.quantity).toFixed(4)) : null,

@@ -2,6 +2,7 @@
 .app-shell { display: flex; min-height: 100vh; }
 .sidebar { width: 248px; flex: 0 0 248px; background: #17241d; color: #e7eee8; padding: 27px 16px 18px; display: flex; flex-direction: column; }
 .brand { display: flex; align-items: center; gap: 11px; padding: 0 12px 37px; }
+.brand-logo { display: block; flex: 1; min-width: 0; width: 100%; height: auto; background: #f5f7f4; border-radius: 10px; padding: 9px 11px; }
 .brand-mark { width: 35px; height: 35px; border-radius: 11px; display: grid; place-items: center; background: #d3ef75; color: #1c301d; font-size: 26px; font-weight: 500; line-height: 1; }
 .brand strong { display: block; color: #fff; font-family: Manrope, sans-serif; font-size: 16px; letter-spacing: -.3px; }
 .brand span { display: block; color: #96a79a; font-size: 11px; margin-top: 1px; }

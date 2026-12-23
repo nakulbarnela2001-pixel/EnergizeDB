@@ -13,8 +13,9 @@ test('March layout reads fully and matches the printed Grand Total', () => {
   const r = run(lines());
   assert.strictEqual(r.status, 'verified');
   assert.deepStrictEqual(r.issues, []);
-  assert.strictEqual(r.rows.length, 32);
-  assert.strictEqual(+r.rows.reduce((s, x) => s + x.value, 0).toFixed(2), 56447.8);
+  assert.strictEqual(r.rows.length, 37);
+  assert.strictEqual(r.rows.filter((x) => x.docType === 'STOCK-ADJ').length, 5);
+  assert.strictEqual(+r.rows.reduce((s, x) => s + x.value, 0).toFixed(2), 61073.98);
   assert.strictEqual(r.grandTotal, 61073.98);
   assert.strictEqual(r.periodFrom, '2026-03-01');
   assert.match(r.statementNotes.join(' '), /5 STOCK ADJUSTMENT/);
@@ -34,7 +35,7 @@ test('an unreadable bill line is reported and does not swallow the next lines', 
   const r = run(a);
   assert.strictEqual(r.status, 'needs_review');
   assert.ok(r.issues[0].includes('AR-41415'));
-  assert.strictEqual(r.rows.length, 31);
+  assert.strictEqual(r.rows.length, 36);
 });
 
 // ---- same template, different data ----

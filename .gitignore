@@ -3,3 +3,16 @@ backend/.env
 frontend/node_modules/
 frontend/dist/
 npm-debug.log*
+
+node_modules/
+.env
+*.env
+*.bak
+*.bak[0-9]
+*.zip
+inbox/
+parser-tmp/
+*backup*/
+*.pdf
+*.xls
+*.xlsx

@@ -46,6 +46,12 @@ function auditImport({ extraction, sheets, options, mode }) {
   const sheet = sheets?.find((item) => item.name === options?.selectedSheet);
   if (sheet && mode === 'sales') {
     const column = options.mapping.amount;
+    const headers = Array.from(sheet.rows[options.selectedHeaderRowIndex] || [], text);
+    if (headers.filter((h) => /^(free|scheme|scm)( qty| quantity)?$/i.test(h)).length > 1) {
+      errors.push('This sheet has separate Free and Scheme quantity columns. Only one would be saved, so add them into one column first.');
+    }
+    if (column == null) errors.push('No Amount/Value column is selected, so figures would be saved blank. Map that column first.');
+    if (options.mapping.quantity == null) errors.push('No Quantity column is selected. Map that column first.');
     const read = new Set(rows.map((row) => row.sourceRowNumber));
     const unread = [];
     let printed = null;
@@ -73,7 +79,7 @@ function auditImport({ extraction, sheets, options, mode }) {
   for (const other of sheets || []) {
     if (other === sheet) continue;
     const numeric = other.rows.filter((row) => Array.from(row || []).some((cell) => toNumber(cell) !== null)).length;
-    if (sheet && numeric >= 3) warnings.push(`Worksheet "${other.name}" has ${numeric} rows with numbers and was NOT read.`);
+    if (sheet && mode === 'sales' && numeric >= 3) errors.push(`Worksheet "${other.name}" has ${numeric} rows with numbers that would NOT be saved. Upload that sheet as its own file (or delete it if it is only a summary).`);
   }
 
   for (const [message, at] of notes) {

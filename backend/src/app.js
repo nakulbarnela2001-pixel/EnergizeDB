@@ -36,6 +36,19 @@ app.use('/api/reports', reportsRouter);
 app.use('/api/imports', importsRouter);
 app.use('/api/sponsorships', sponsorshipsRouter);
 
+// Attach-files page: http://localhost:5000/upload.html
+app.use(express.static(require('node:path').join(__dirname, '../public')));
+
+// Product analysis download: http://localhost:5000/api/analysis.csv
+app.get('/api/analysis.csv', async (req, res, next) => {
+  try {
+    const csv = await require('./services/analysis').analysisCsv(pool);
+    res.attachment('product-analysis.csv').send(csv);
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get('/api/health', async (req, res) => {
   try {
     await pool.query('SELECT 1');

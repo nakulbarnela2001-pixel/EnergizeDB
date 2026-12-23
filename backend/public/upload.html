@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attach statements</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f6f4;--card:#fff;--ink:#17241f;--line:#c9d5cf;--ok:#11734b;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#141b18;--card:#1d2723;--ink:#e6eeea;--line:#3a4a43;--ok:#5fd3a0;--bad:#ff9a90}}
+body{margin:0 auto;max-width:52rem;padding:1.5rem;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+#drop{display:block;border:2px dashed var(--line);padding:2rem;text-align:center;cursor:pointer;background:var(--card)}
+#drop.over,#drop:focus-within{border-color:var(--ok)}
+article{background:var(--card);border-left:6px solid var(--line);padding:.75rem 1rem;margin-top:.75rem;overflow-wrap:anywhere}
+article.ready,article.saved{border-color:var(--ok)}article.failed{border-color:var(--bad)}
+h2{font-size:1rem;margin:0}p{margin:.35rem 0;font-variant-numeric:tabular-nums}
+input,button{font:inherit;padding:.35rem .6rem;margin:.25rem .5rem .25rem 0}
+#all{margin-top:1rem}
+</style>
+</head>
+<body>
+<h1>Attach statements</h1>
+<label id="drop">Drop files here or choose them (PDF, Excel, CSV, Word, text)
+<input id="files" type="file" multiple accept=".pdf,.doc,.docx,.txt,.csv,.tsv,.xls,.xlsx,.xlsm,.ods,.json"></label>
+<button id="all">Save all ready files</button>
+<div id="list" aria-live="polite"></div>
+<script>
+const list = document.getElementById('list');
+const drop = document.getElementById('drop');
+const picker = document.getElementById('files');
+const ready = new Set();
+let queue = Promise.resolve();
+
+function el(tag, text, parent) {
+  const node = document.createElement(tag);
+  node.textContent = text || '';
+  parent.appendChild(node);
+  return node;
+}
+async function call(url, options) {
+  const res = await fetch(url, options);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error?.message || body.error || `Server error ${res.status}`);
+  return body;
+}
+function fail(card, message) { card.className = 'failed'; el('p', message, card); }
+const money = (v) => v == null ? 'not found' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2 });
+
+async function preview(file) {
+  const card = el('article', '', list);
+  el('h2', file.name, card);
+  const status = el('p', 'Reading…', card);
+  const data = new FormData();
+  data.append('file', file);
+  try {
+    const p = await call('/api/imports/preview', { method: 'POST', body: data });
+    status.textContent = `${p.parsedRowCount} rows read, ${p.invalidRowCount} invalid. Printed total: ${money(p.printedReportTotal)}. Rows total: ${money(p.parsedAmountTotal)}.`;
+    (p.audit?.warnings || []).forEach((w) => el('p', 'Check: ' + w, card));
+    const errors = p.audit?.errors || [];
+    if (errors.length || !p.salesImportEligible) {
+      fail(card, 'Not saved. ' + (errors.join(' ') || (p.mode === 'sales'
+        ? 'Some rows are invalid or the totals differ.' : 'Columns need mapping. Use the main app for this file.')));
+      return;
+    }
+    const name = el('input', '', card);
+    name.placeholder = 'Stockist name'; name.value = p.stockistName || '';
+    const hq = el('input', '', card);
+    hq.placeholder = 'Headquarters'; hq.value = p.headquarters || '';
+    const button = el('button', 'Save', card);
+    card.className = 'ready';
+    const save = async () => {
+      if (!name.value.trim()) { name.focus(); return; }
+      ready.delete(save); button.disabled = true;
+      try {
+        const r = await call(`/api/imports/${p.previewToken}/confirm`, { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ stockistName: name.value, headquarters: hq.value }) });
+        card.className = 'saved';
+        el('p', `Saved ${r.importedSalesRows} sales rows.`, card);
+        (r.skippedDuplicates || []).forEach((d) =>
+          el('p', `Skipped, already saved: ${d.invoice || ''} ${d.customer}, ${d.product}, ${money(d.amount)}`, card));
+      } catch (error) { fail(card, error.message); button.disabled = false; ready.add(save); }
+    };
+    button.onclick = save;
+    ready.add(save);
+  } catch (error) { status.textContent = ''; fail(card, error.message); }
+}
+
+// One file at a time, so a large batch does not overload the server.
+function add(files) { [...files].forEach((f) => { queue = queue.then(() => preview(f)); }); }
+picker.onchange = () => { add(picker.files); picker.value = ''; };
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); add(e.dataTransfer.files); };
+document.getElementById('all').onclick = async () => { for (const save of [...ready]) await save(); };
+</script>
+</body>
+</html>

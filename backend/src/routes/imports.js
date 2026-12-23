@@ -6,6 +6,9 @@ const multer = require('multer');
 const pool = require('../config/database');
 const { auditImport } = require('../services/import-audit');
 const { extractPdf, extractStatementSheets } = require('../services/pdf-extraction');
+const { extractPartySummarySheets } = require('../services/party-summary-excel');
+const { extractSaleDetailsPdf } = require('../services/sale-details-pdf');
+const { extractSalesReportSheets } = require('../services/sales-report-excel');
 const {
   buildMappingOptions,
   buildDatasetFromObjects,
@@ -169,7 +172,7 @@ router.post('/preview', upload.fields([
     let mode;
     try {
       if (extension === '.pdf') {
-        extraction = await extractPdf(file.buffer);
+        extraction = await extractSaleDetailsPdf(file.buffer) || await extractPdf(file.buffer);
         dataset = buildDatasetFromObjects(extraction.rows);
         mode = 'sales';
       } else {
@@ -180,7 +183,7 @@ router.post('/preview', upload.fields([
         } else {
           tabularData = parseTabularFile(file.buffer, extension);
         }
-        const statement = extractStatementSheets(tabularData);
+        const statement = extractSalesReportSheets(tabularData) || extractPartySummarySheets(tabularData) || extractStatementSheets(tabularData);
         if (!statement) tabularOptions = buildMappingOptions(tabularData);
         dataset = statement
           ? buildDatasetFromObjects(statement.rows)
@@ -325,6 +328,10 @@ router.post('/:token/confirm', async (req, res, next) => {
   if (preview.committing) return next(httpError(409, 'This import is already being saved.'));
   if (preview.extraction.audit?.errors.length) {
     return next(httpError(422, `Nothing was saved. ${preview.extraction.audit.errors.join(' ')}`));
+  }
+  // A file saved without sales records looks uploaded but never appears in Sales records.
+  if (preview.mode !== 'sales') {
+    return next(httpError(422, 'Nothing was saved. The party, product and date columns were not all identified, so no sales records would be created. Map those columns first.'));
   }
   // Printed totals disagree: save only on the user's explicit acceptance.
   if (preview.extraction.totalMismatch && req.body?.acceptDifference === true &&
@@ -484,9 +491,13 @@ router.post('/:token/confirm', async (req, res, next) => {
           `SELECT import_batch_id FROM sales_transactions
            WHERE import_batch_id <> ? AND customer_id = ? AND product_id = ?
              AND voucher_date <=> ? AND voucher_number <=> ? AND batch_number <=> ?
-             AND quantity <=> ? AND scheme_quantity <=> ? AND amount <=> ? LIMIT 1`,
+             AND quantity <=> ? AND scheme_quantity <=> ? AND amount <=> ?
+             AND EXISTS (SELECT 1 FROM import_batches b
+                         WHERE b.import_batch_id = sales_transactions.import_batch_id
+                           AND (b.stockist_name IS NULL OR ? IS NULL OR b.stockist_name = ?)) LIMIT 1`,
           [batchId, customerId, productId, row.voucherDate, row.voucherNumber, row.batchNumber,
-            row.quantity, row.schemeQuantity, row.amount]
+            row.quantity, row.schemeQuantity, row.amount,
+            stockistName ?? extraction.stockistName ?? null, stockistName ?? extraction.stockistName ?? null]
         );
         if (repeated.length) {
           // Already saved by an earlier import: leave it out, keep everything else, and report it.

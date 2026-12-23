@@ -44,12 +44,14 @@ function buildSalesFilters(query) {
   for (const [parameter, column] of [['stockistName', 'stockist_name'], ['headquarters', 'headquarters']]) {
     if (query[parameter] !== undefined && String(query[parameter]).trim()) {
       conditions.push(`EXISTS (SELECT 1 FROM import_batches ib
-        WHERE ib.import_batch_id = st.import_batch_id AND TRIM(ib.${column}) = ?)`);
-      parameters.push(String(query[parameter]).trim());
+        WHERE ib.import_batch_id = st.import_batch_id AND TRIM(ib.${column}) IN (${String(query[parameter]).trim().split('|').map(() => '?')}))`);
+      parameters.push(...String(query[parameter]).trim().split('|'));
     }
   }
 
-  const month = !query.month ? null : parseInteger(query.month, 'month', { min: 1, max: 12 });
+  const months = !query.month ? [] : String(query.month).split('|').map((m) => parseInteger(m, 'month', { min: 1, max: 12 }));
+  const month = months.length === 1 ? months[0] : null;
+  if (months.length > 1) { conditions.push(`MONTH(st.voucher_date) IN (${months.map(() => '?')})`); parameters.push(...months); }
   const year = !query.year ? null : parseInteger(query.year, 'year', { min: 1900, max: 9999 });
   if (month && year) {
     const start = `${year}-${String(month).padStart(2, '0')}-01`;

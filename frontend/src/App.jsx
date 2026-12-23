@@ -1,8 +1,29 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import axios from 'axios'
 import './App.css'
+import MultiSelect from './MultiSelect'
+import energizeLogo from './assets/energize-logo-light.png'
+
+const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2026, i).toLocaleString('en', { month: 'long' }))
 
 const api = axios.create({ baseURL: 'http://127.0.0.1:5000/api', timeout: 30000 })
+
+// A party-wise (PW) statement is recognised from its file name, e.g. "... PW Nov26.pdf" or "... party wise Sep.doc".
+function isPartyWise(fileName) {
+  return /(^|[^a-z])pw([^a-z]|$)|party[\s_-]*wise/i.test(String(fileName || ''))
+}
+
+// The API returns at most 100 imports per request, so page through until every file is loaded.
+async function fetchAllImports() {
+  const pageSize = 100
+  const all = []
+  for (let offset = 0; offset < 10000; offset += pageSize) {
+    const { data } = await api.get('/imports', { params: { limit: pageSize, offset } })
+    all.push(...data.data)
+    if (data.data.length < pageSize) break
+  }
+  return all
+}
 const navigation = [
   { id: 'dashboard', label: 'Dashboard', icon: 'D' },
   { id: 'sales', label: 'Sales records', icon: 'S' },
@@ -59,8 +80,7 @@ function App() {
   }, [])
 
   const refreshHistory = useCallback(async () => {
-    const { data } = await api.get('/imports')
-    setHistory(data.data)
+    setHistory(await fetchAllImports())
   }, [])
 
   const refreshSales = useCallback(async (filters = salesFilters, currentPage = salesPage) => {
@@ -85,7 +105,11 @@ function App() {
             Object.entries({ ...salesFilters, page: salesPage, limit: 25 }).filter(([, value]) => value !== '' && value != null),
           )
           const { data } = await api.get('/sales', { params })
-          if (active) setSales(data)
+          if (active) {
+            setSales(data)
+            // Stay on the page the server really returned (it moves back when the filters shrink the result).
+            if (data.pagination.page !== salesPage) setSalesPage(data.pagination.page)
+          }
         } else if (page === 'customers') {
           const { data } = await api.get('/customers', { params: { search: customerSearch, limit: 100 } })
           if (active) setCustomers(data.data)
@@ -93,8 +117,8 @@ function App() {
           const { data } = await api.get('/products', { params: { search: productSearch, limit: 100 } })
           if (active) setProducts(data.data)
         } else if (page === 'imports') {
-          const { data } = await api.get('/imports')
-          if (active) setHistory(data.data)
+          const imports = await fetchAllImports()
+          if (active) setHistory(imports)
         }
       } catch (requestError) {
         if (active) setError(errorText(requestError))
@@ -330,6 +354,39 @@ function App() {
     return true
   }
 
+  async function viewImportFile(row) {
+    setError('')
+    setNotice('')
+    // Open the tab straight away so the browser does not block it as a pop-up.
+    const tab = window.open('', '_blank')
+    try {
+      const response = await api.get(`/imports/${row.import_batch_id}/file`, { responseType: 'blob' })
+      const type = String(response.headers['content-type'] || '')
+      const url = URL.createObjectURL(response.data)
+      if (tab && (type.includes('pdf') || type.startsWith('text/plain'))) {
+        tab.location.href = url
+      } else {
+        // Word, Excel and similar files cannot be shown by the browser, so they are downloaded instead.
+        tab?.close()
+        const link = document.createElement('a')
+        link.href = url
+        link.download = row.original_filename
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 120000)
+    } catch (requestError) {
+      tab?.close()
+      let message = errorText(requestError)
+      const body = requestError.response?.data
+      if (body instanceof Blob) {
+        try { message = JSON.parse(await body.text()).error || message } catch { /* keep the default message */ }
+      }
+      setError(message)
+    }
+  }
+
   async function deleteImport(row) {
     const sales = Number(row.imported_sales_row_count) || 0
     const question = `Delete "${row.original_filename}"?\n\nThis permanently removes its ${sales} sales rows` +
@@ -361,8 +418,7 @@ function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark">+</div>
-          <div><strong>Supekar</strong><span>Sales desk</span></div>
+          <img className="brand-logo" src={energizeLogo} alt="Energize - Serving for Better Life" />
         </div>
         <div className="nav-caption">WORKSPACE</div>
         <nav>
@@ -381,7 +437,7 @@ function App() {
 
       <main className="main-panel">
         <header className="topbar">
-          <div className="breadcrumb">Supekar Agencies <span>/</span> {navigation.find((item) => item.id === page)?.label}</div>
+          <div className="breadcrumb">Energize Pharma <span>/</span> {navigation.find((item) => item.id === page)?.label}</div>
           <div className="local-badge"><span className="online-dot" /> Local workspace</div>
         </header>
         <div className="content">
@@ -393,7 +449,7 @@ function App() {
           {page === 'sales' && (
             <SalesPage
               filters={salesFilters}
-              onChange={(name, value) => setSalesFilters((previous) => ({ ...previous, [name]: value }))}
+              onChange={(name, value) => { setSalesPage(1); setSalesFilters((previous) => ({ ...previous, [name]: value })) }}
               onSubmit={runSalesSearch}
               onExport={exportSalesRecords}
               onPrint={printSalesReport}
@@ -446,6 +502,7 @@ function App() {
               onConfirm={confirmImport}
               onSaveMetadata={saveImportMetadata}
               onDelete={deleteImport}
+              onViewFile={viewImportFile}
               busy={busy}
             />
           )}
@@ -561,18 +618,13 @@ function SalesPage({ filters, onChange, onSubmit, onExport, onPrint, data, curre
           {fields.map(([name, label, placeholder]) => (
             <label key={name}>{label}
               {name === 'stockistName' || name === 'headquarters' ? (
-                <select value={filters[name] || ''} onChange={(event) => onChange(name, event.target.value)}>
-                  <option value="">{name === 'stockistName' ? 'All stockists' : 'All HQs'}</option>
-                  {(name === 'stockistName' ? options.stockists : options.headquarters).map((value) => <option value={value} key={value}>{value}</option>)}
-                </select>
+                <MultiSelect options={name === 'stockistName' ? options.stockists : options.headquarters} value={String(filters[name] || '').split('|').filter(Boolean)} onChange={(v) => onChange(name, v.join('|'))} allLabel={name === 'stockistName' ? 'All stockists' : 'All HQs'} />
               ) : name === 'type' ? (
                 <select value={filters[name] || ''} onChange={(event) => onChange(name, event.target.value)}>
                   <option value="">All transactions</option><option value="sale">Sales</option><option value="return">Returns</option>
                 </select>
               ) : name === 'month' ? (
-                <select value={filters[name] || ''} onChange={(event) => onChange(name, event.target.value)}>
-                  <option value="">Any month</option>{Array.from({ length: 12 }, (_, index) => <option value={index + 1} key={index}>{new Date(2026, index).toLocaleString('en', { month: 'long' })}</option>)}
-                </select>
+                <MultiSelect options={MONTHS} value={String(filters[name] || '').split('|').filter(Boolean).map((x) => MONTHS[x - 1])} onChange={(v) => onChange(name, v.map((x) => MONTHS.indexOf(x) + 1).join('|'))} allLabel="Any month" />
               ) : (
                 <input
                   type={name.includes('Date') ? 'date' : name === 'year' ? 'number' : 'search'}
@@ -1247,9 +1299,31 @@ function ImportsPage({
   preview, rows, previewPage, setPreviewPage, history, onUpload,
   stockistName, setStockistName, headquarters, setHeadquarters,
   mappingDraft, mappingDirty, onMappingChange, onApplyMapping, onConfirm,
-  onSaveMetadata, onDelete, busy,
+  onSaveMetadata, onDelete, onViewFile, busy,
 }) {
   const [historyDrafts, setHistoryDrafts] = useState({})
+  const [historyType, setHistoryType] = useState('all')
+  const [historySearch, setHistorySearch] = useState('')
+  const [historyStockist, setHistoryStockist] = useState([])
+  const [historySort, setHistorySort] = useState('imported')
+  const pwCount = useMemo(() => history.filter((row) => isPartyWise(row.original_filename)).length, [history])
+  const stockistOptions = useMemo(
+    () => [...new Set(history.map((row) => String(row.stockist_name || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [history],
+  )
+  const visibleHistory = useMemo(() => {
+    const term = historySearch.trim().toLowerCase()
+    const rows = history.filter((row) => {
+      if (historyType === 'pw' && !isPartyWise(row.original_filename)) return false
+      if (historyStockist.length && !historyStockist.includes(String(row.stockist_name || '').trim())) return false
+      if (term && !`${row.original_filename} ${row.stockist_name || ''} ${row.headquarters || ''}`.toLowerCase().includes(term)) return false
+      return true
+    })
+    const period = (row) => String(row.report_period_start || '')
+    if (historySort === 'period-desc') rows.sort((a, b) => period(b).localeCompare(period(a)))
+    if (historySort === 'period-asc') rows.sort((a, b) => period(a).localeCompare(period(b)))
+    return rows
+  }, [history, historyType, historySearch, historyStockist, historySort])
 
   function updateHistoryDraft(row, field, value) {
     setHistoryDrafts((drafts) => {
@@ -1469,8 +1543,22 @@ function ImportsPage({
       )}
       <section className="panel table-panel history-panel">
         <div className="panel-heading"><div><h2>Import history</h2><p>Previously confirmed local imports</p></div></div>
-        <DataTable rows={history} columns={[
-          { key: 'original_filename', title: 'File' },
+        <div className="history-toolbar">
+          <div className="segmented" role="group" aria-label="Statement type">
+            <button type="button" className={historyType === 'all' ? 'active' : ''} onClick={() => setHistoryType('all')}>All statements <b>{history.length}</b></button>
+            <button type="button" className={historyType === 'pw' ? 'active' : ''} onClick={() => setHistoryType('pw')}>PW statements <b>{pwCount}</b></button>
+          </div>
+          <input className="search-input" type="search" placeholder="Search file, stockist or headquarters" aria-label="Search import history" value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} />
+          <MultiSelect options={stockistOptions} value={historyStockist} onChange={setHistoryStockist} allLabel="All stockists" />
+          <select className="history-select" aria-label="Sort import history" value={historySort} onChange={(event) => setHistorySort(event.target.value)}>
+            <option value="imported">Recently imported</option>
+            <option value="period-desc">Period: latest first</option>
+            <option value="period-asc">Period: oldest first</option>
+          </select>
+          <span className="history-count">Showing {visibleHistory.length} of {history.length}</span>
+        </div>
+        <DataTable rows={visibleHistory} columns={[
+          { key: 'original_filename', title: 'File', render: (row) => <>{row.original_filename}{isPartyWise(row.original_filename) && <span className="pw-badge">PW</span>}</> },
           { key: 'report_period_start', title: 'Period', render: (row) => `${dateText(row.report_period_start)} – ${dateText(row.report_period_end)}` },
           { key: 'stockist_name', title: 'Stockist', render: (row) => {
             const draft = historyDrafts[row.import_batch_id] || { stockistName: row.stockist_name || '', headquarters: row.headquarters || '' }
@@ -1480,17 +1568,18 @@ function ImportsPage({
             const draft = historyDrafts[row.import_batch_id] || { stockistName: row.stockist_name || '', headquarters: row.headquarters || '' }
             return <input className="metadata-input" aria-label={`Headquarters for ${row.original_filename}`} value={draft.headquarters} maxLength={500} disabled={busy} onChange={(event) => updateHistoryDraft(row, 'headquarters', event.target.value)} />
           } },
-          { key: 'save_metadata', title: 'Details', render: (row) => (
-            <button className="secondary-button metadata-save" disabled={busy} onClick={() => saveMetadata(row)}>Save</button>
-          ) },
-          { key: 'delete_import', title: 'Delete', render: (row) => (
-            <button className="secondary-button" style={{ color: '#a32d2d' }} disabled={busy} onClick={() => onDelete(row)}>Delete</button>
+          { key: 'row_actions', title: 'Actions', render: (row) => (
+            <div className="row-actions">
+              <button className="secondary-button" onClick={() => onViewFile(row)}>View file</button>
+              <button className="primary-button row-update" disabled={busy} onClick={() => saveMetadata(row)}>Update</button>
+              <button className="secondary-button row-delete" disabled={busy} onClick={() => onDelete(row)}>Delete</button>
+            </div>
           ) },
           { key: 'dataset_row_count', title: 'Rows saved' },
           { key: 'imported_sales_row_count', title: 'Sales rows' },
           { key: 'imported_amount_total', title: 'Sales amount', render: (row) => Number(row.imported_sales_row_count) ? money(row.imported_amount_total) : '—' },
           { key: 'created_at', title: 'Imported', render: (row) => dateText(row.created_at) },
-        ]} empty="No reports imported yet." />
+        ]} empty={history.length ? 'No statements match these filters.' : 'No reports imported yet.'} />
       </section>
     </>
   )
@@ -1509,11 +1598,11 @@ function ImportedDataPage() {
 
   useEffect(() => {
     let active = true
-    api.get('/imports', { params: { limit: 100 } })
-      .then(({ data }) => {
+    fetchAllImports()
+      .then((imports) => {
         if (!active) return
-        setHistory(data.data.filter((item) => item.dataset_table_name))
-        const firstDataset = data.data.find((item) => item.dataset_table_name)
+        setHistory(imports.filter((item) => item.dataset_table_name))
+        const firstDataset = imports.find((item) => item.dataset_table_name)
         if (firstDataset) setSelectedBatch(String(firstDataset.import_batch_id))
       })
       .catch((requestError) => { if (active) setError(errorText(requestError)) })
